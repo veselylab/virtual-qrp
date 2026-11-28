@@ -39,6 +39,8 @@
   table { width:100%; border-collapse:collapse; font:13px var(--mono); }
   th, td { text-align:left; padding:5px 4px; border-bottom:1px solid var(--line); vertical-align:top; }
   th { color:var(--muted); font-weight:400; width:42%; }
+  .xt { font:12px/1.5 var(--mono); white-space:pre; overflow-x:auto; color:var(--text); margin:10px 0 0; }
+  .xt:empty { display:none; }
   #log { font:12px/1.5 var(--mono); white-space:pre-wrap; color:var(--muted); max-height:260px; overflow:auto; margin:0; }
   body:not([data-state="CAL_OK"]) .needs-cal { opacity:.45; pointer-events:none; }
 </style>
@@ -74,7 +76,12 @@
       <button id="c06short">Přeslech 60 s</button>
       <button id="c06long">Přeslech 10 min (C-06)</button>
     </div>
-    <p class="note">Při testech přeslechu a smyčky nesahej na klíč a nastav hlasitost zařízení na maximum.</p>
+    <div class="grid" style="margin-top:8px">
+      <button id="xt" style="grid-column: span 2">Diagnostika přeslechu AF 0–100 % (~3 min)</button>
+      <button id="xtExport" style="grid-column: span 2">Uložit diagnostiku JSON</button>
+    </div>
+    <pre id="xtSummary" class="xt"></pre>
+    <p class="note">Při testech přeslechu, smyčky a diagnostice nesahej na klíč. Hlasitost zařízení nastav na maximum a během testu ji neměň.</p>
   </section>
 
   <section>

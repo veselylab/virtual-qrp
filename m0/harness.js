@@ -6,8 +6,11 @@ import { Classifier } from '../lib/v12/app.js';
 import { DOWN, feedClassifier } from './events.js';
 import { decodeEvents } from './decode.js';
 import { encodeWav } from './dsp.js';
+import { analyzeSegment, summarizeSeries, afGainDb, SERIES_LEVELS, TONE_LEVELS } from './xt-analysis.js';
 
-const VERSION = 'M0 · 2026-11-28';
+const VERSION = 'M0.1 · 2026-11-28';
+const XT_STEP_SECONDS = 30;   // délka kroku série provozu
+const TONE_AMP = 0.5;         // tón testu harmonických = strop výstupu (−6 dBFS)
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const r1 = (x) => Number.isFinite(x) ? Math.round(x * 10) / 10 : null;
@@ -27,7 +30,7 @@ const P = {
   app: 'VIRTUAL QRP — By OK1JDV', milestone: 'M0', version: VERSION, started: new Date().toISOString(),
   device: { userAgent: navigator.userAgent, platform: navigator.platform, displayMode: displayMode(), language: navigator.language, screen: `${screen.width}×${screen.height}@${devicePixelRatio}` },
   audio: null, permission: null, measurement: null, calibration: { attempts: [], result: null },
-  protection: null, tests: { c06: [], loop: [] }, live: {}, lifecycle: [], notes: '',
+  protection: null, tests: { c06: [], loop: [], xtSeries: [] }, live: {}, lifecycle: [], notes: '',
 };
 
 function displayMode() {
@@ -74,6 +77,7 @@ function slice(from, to) {
 async function waitFrames(target, timeoutMs = 6000) {
   const end = performance.now() + timeoutMs;
   while (S.lastFrame < target) {
+    if (!io) throw new Error('přerušeno vypnutím');
     if (performance.now() > end) throw new Error('Mikrofon nedodává zvuk (zkontroluj oprávnění a vstup)');
     await sleep(40);
   }
@@ -192,7 +196,7 @@ function onEvent(ev) {
   S.lags.push(lag); if (S.lags.length > 500) S.lags.shift();
   $('key').classList.toggle('on', ev.type === DOWN);
   const t = S.test;
-  if (t?.type === 'c06') { t.events.push(ev); return; }
+  if (t?.type === 'c06' || t?.type === 'xt') { t.events.push(ev); return; }
   if (t?.type === 'loop') { if (ev.type === DOWN) t.downs.push(ev); return; }
   if (S.state !== 'CAL_OK') return;
   // Z-CAL-04: dozvuk kalibrace (VVV) nesmí do dekodéru — start až po 1,5 s klidu.
@@ -203,7 +207,7 @@ function onEvent(ev) {
 function onLevel(d) {
   S.level = d;
   const t = S.test;
-  if (t?.type === 'c06' && !d.on && d.env > 0 && d.threshold > 0) t.margin = Math.min(t.margin, 20 * Math.log10(d.threshold / d.env));
+  if ((t?.type === 'c06' || t?.type === 'xt') && !d.on && d.env > 0 && d.threshold > 0) t.margin = Math.min(t.margin, 20 * Math.log10(d.threshold / d.env));
 }
 
 function onLifecycle(kind, detail) {
@@ -284,6 +288,101 @@ async function recordWav(seconds = 20) {
   } finally { S.busy = false; }
 }
 
+// ── Diagnostika přeslechu: test harmonických + série AF 0–100 % ────────────
+// Jen měří. Detektor, kalibrace ani ochrana se nemění.
+async function runXtDiagnostics({ stepSeconds = XT_STEP_SECONDS } = {}) {
+  if (S.state !== 'CAL_OK' || S.busy) return;
+  S.busy = true;
+  const afBefore = Number($('af').value), trafficWasOn = !!io.trafficSrc;
+  const fs = S.fs, fb = S.cal.fb, p = S.prot.p;
+  const res = {
+    at: new Date().toISOString(), fbHz: r1(fb), mode: S.prot.mode, p, notchHz: S.prot.notchHz ? r1(S.prot.notchHz) : null,
+    stepSeconds, toneAmp: TONE_AMP, afMapping: 'zisk = (AF/100)²: 25 % = −24 dB, 50 % = −12 dB, 75 % = −5 dB, 100 % = 0 dB',
+    outputLatency: io.ctx.outputLatency ?? null, baseline: null, harmonics: [], outputReference: null, series: [], summary: null,
+  };
+  const setAf = (pct) => { $('af').value = pct; io.setAfGain(pct / 100); };
+  const measure = async (seconds, skip) => {
+    S.test = { type: 'xt', events: [], margin: Infinity };
+    const start = S.lastFrame;
+    await waitFrames(start + Math.round(seconds * fs), (seconds + 6) * 1000);
+    const t = S.test; S.test = null;
+    return { seg: slice(start + Math.round(skip * fs), start + Math.round(seconds * fs)), events: t.events, margin: t.margin };
+  };
+  const levels = (s) => ({ fbDb: r1(s.fbDb), fbWideDb: r1(s.fbWideDb), passDb: r1(s.passDb) });
+  try {
+    setState('TEST', 'Diagnostika přeslechu (~3 min): nesahej na klíč, hlasitost zařízení neměň.');
+    io.stopTraffic(); setAf(0);
+    await sleep(400);
+
+    setStatus('Diagnostika 1/3: klidový základ (výstup ztlumen)…');
+    const b = await measure(2.5, 0.5);
+    res.baseline = { ...levels(analyzeSegment(b.seg, fs, { fb, p })), edges: b.events.length };
+
+    for (const k of [2, 3]) {
+      const f0 = fb / k;
+      if (f0 < 150) continue;
+      for (const pct of TONE_LEVELS) {
+        setStatus(`Diagnostika 2/3: čistý tón ${Math.round(f0)} Hz (f_b/${k}), AF ${pct} %…`);
+        setAf(pct);
+        const tone = io.startTone(f0, TONE_AMP);
+        const m = await measure(2.0, 0.5);
+        io.stopTone(tone);
+        const s = analyzeSegment(m.seg, fs, { fb, p, probes: [f0] });
+        res.harmonics.push({ k, f0Hz: r1(f0), afPct: pct, gainDb: r1(afGainDb(pct)), fundamentalDb: r1(s.probes[Math.round(f0)]), harmonicDb: r1(s.fbDb), harmonicWideDb: r1(s.fbWideDb), edges: m.events.length, marginDb: r1(m.margin) });
+        await sleep(300);
+      }
+    }
+
+    setAf(0);
+    io.startTraffic();
+    const ref = analyzeSegment(io.trafficData, fs, { fb, p });
+    res.outputReference = { note: 'digitální výstup provozu před reproduktorem', fbMinusPassDb: r1(ref.fbDb - ref.passDb), fbWideMinusPassDb: r1(ref.fbWideDb - ref.passDb) };
+    for (const pct of SERIES_LEVELS) {
+      setStatus(`Diagnostika 3/3: provoz pásma, AF ${pct} % (${stepSeconds} s)…`);
+      setAf(pct);
+      const m = await measure(stepSeconds, Math.min(2, stepSeconds / 4));
+      const s = analyzeSegment(m.seg, fs, { fb, p });
+      const dec = decodeEvents(m.events, { fs, wpm: S.cal.wpm });
+      res.series.push({ afPct: pct, gainDb: r1(afGainDb(pct)), edges: m.events.length, edgesPerMin: r1(m.events.length * 60 / stepSeconds), falseChars: dec.text.replace(/\s/g, '').length, decoded: dec.text, marginDb: r1(m.margin), ...levels(s), fbWideMinusPassDb: r1(s.fbWideDb - s.passDb) });
+    }
+    res.summary = summarizeSeries(res);
+    P.tests.xtSeries.push(res);
+    renderXt(res);
+    log('diagnostika', `${res.summary.mechanism}; falešné hrany od AF ${res.summary.firstAfWithFalseEdges ?? '—'} %`);
+    setState('CAL_OK', `Diagnostika hotová. Mechanismus: ${res.summary.mechanism}.`);
+  } catch (e) {
+    if (io) { log('diagnostika', `přerušena: ${e.message}`); setState('CAL_OK', `Diagnostika přerušena: ${e.message}`); }
+  } finally {
+    S.test = null;
+    if (io) { if (!trafficWasOn) io.stopTraffic(); setAf(afBefore); }
+    S.busy = false;
+  }
+}
+
+function renderXt(res) {
+  const f = (x, w = 7) => String(x ?? '—').padStart(w);
+  const lines = [
+    `f_b ${res.fbHz} Hz · režim ${res.mode} · p ${res.p} Hz · notch ${res.notchHz ?? 'ne'} · krok ${res.stepSeconds} s`,
+    `výstup digitálně: f_b±80 Hz ${res.outputReference.fbWideMinusPassDb} dB vůči propusti`,
+    '',
+    '  AF %  zisk dB  hrany  znaky  rezerva  f_b±80  propust  rozdíl',
+    ...res.series.map(r => `${f(r.afPct, 6)}${f(r.gainDb, 9)}${f(r.edges)}${f(r.falseChars)}${f(r.marginDb, 9)}${f(r.fbWideDb, 8)}${f(r.passDb, 9)}${f(r.fbWideMinusPassDb, 8)}`),
+    '',
+    `sklon f_b: ${res.summary.fbSlopeDbPerDb ?? '—'} dB/dB · propust: ${res.summary.passbandSlopeDbPerDb ?? '—'} dB/dB`,
+    `mechanismus: ${res.summary.mechanism}`,
+    ...Object.entries(res.summary.harmonics).map(([k, h]) => `${k} (tón ${h.f0Hz} Hz → f_b): sklon ${h.slope ?? '—'}, při AF 100 % ${h.atMaxDbReFundamental ?? '—'} dB pod základní, hrany ${h.edgesTotal}`),
+  ];
+  $('xtSummary').textContent = lines.join('\n');
+}
+
+function exportXt() {
+  return JSON.stringify({
+    app: P.app, milestone: 'M0', version: VERSION, exported: new Date().toISOString(), device: P.device,
+    audio: P.audio ? { sampleRate: P.audio.sampleRate, baseLatency: P.audio.baseLatency, outputLatency: P.audio.outputLatency, mic: P.audio.settingsCheck?.label } : null,
+    calibration: P.calibration.result, protection: P.protection, notes: $('notes').value, xtSeries: P.tests.xtSeries,
+  }, null, 2);
+}
+
 // ── Diagnostika a verdikty ─────────────────────────────────────────────────
 function updateDiag() {
   if (!io?.ctx) return;
@@ -291,7 +390,7 @@ function updateDiag() {
   const c = S.clock, ratio = (now - c.audio) / Math.max(1e-6, (wall - c.wall) / 1000);
   if (document.visibilityState === 'visible' && io.ctx.state === 'running') {
     c.minRatio = Math.min(c.minRatio, ratio);
-    if (ratio < 0.9) c.stalls++;
+    if (ratio < 0.9) { c.stalls++; log('stall', `audio ${r1(ratio * 100)} % reálného času`); }
   }
   c.audio = now; c.wall = wall;
   S.levelRate = io.levelCount - S.lastLevelCount; S.lastLevelCount = io.levelCount;
@@ -412,6 +511,8 @@ $('c06short').addEventListener('click', () => runC06(60));
 $('c06long').addEventListener('click', () => runC06(600));
 $('loop').addEventListener('click', runLoop);
 $('wav').addEventListener('click', () => recordWav(20));
+$('xt').addEventListener('click', () => runXtDiagnostics());
+$('xtExport').addEventListener('click', () => download(new Blob([exportXt()], { type: 'application/json' }), `vqrp-m0-diagnostika-${stamp()}.json`));
 $('export').addEventListener('click', () => download(new Blob([exportProtocol()], { type: 'application/json' }), `vqrp-m0-protokol-${stamp()}.json`));
 $('copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(exportProtocol()); setStatus('Protokol zkopírován do schránky.'); }
@@ -421,4 +522,4 @@ $('version').textContent = VERSION;
 setState('OFF', 'Vypnuto. Stiskni POWER.');
 
 // Háček pro automatizovaný E2E test (tools/e2e-chrome.py) — SELF-TESTING.
-window.vqrpM0 = { state: () => S.state, protocol: () => JSON.parse(exportProtocol()), runLoop, runC06 };
+window.vqrpM0 = { state: () => S.state, protocol: () => JSON.parse(exportProtocol()), runLoop, runC06, runXt: runXtDiagnostics };

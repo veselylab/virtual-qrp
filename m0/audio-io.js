@@ -138,6 +138,7 @@ export class AudioIO {
     const { p, notchHz } = this.output;
     const stations = makeTraffic({ seconds: 60, seed, stations: 8 });
     const r = renderReceiver({ fs: this.ctx.sampleRate, seconds: 60, p, notchHz, stations, noiseRms: 0 });
+    this.trafficData = r.data;   // digitální reference pro diagnostiku přeslechu
     this.trafficSrc = this.loopSource(this.makeBuffer(r.data), this.trafficGain, this.trafficSrc);
     this.trafficGain.gain.setValueAtTime(1, this.ctx.currentTime);
     return { stations: stations.length, peak: r.peak };
@@ -145,6 +146,20 @@ export class AudioIO {
   stopTraffic() {
     if (this.trafficSrc) try { this.trafficSrc.stop(); this.trafficSrc.disconnect(); } catch {}
     this.trafficSrc = null;
+  }
+
+  // Čistý sinus přes AF GAIN (test harmonických reproduktoru). Rampa 10 ms.
+  startTone(freq, amp = 0.5) {
+    const ctx = this.ctx, t = ctx.currentTime, osc = ctx.createOscillator(), g = ctx.createGain();
+    osc.frequency.value = freq; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(amp, t + 0.01);
+    osc.connect(g); g.connect(this.afGain); osc.start(t);
+    return { osc, g };
+  }
+  stopTone(tone) {
+    if (!tone || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    tone.g.gain.cancelScheduledValues(t); tone.g.gain.setValueAtTime(tone.g.gain.value, t); tone.g.gain.linearRampToValueAtTime(0, t + 0.01);
+    tone.osc.stop(t + 0.03); tone.osc.onended = () => { tone.osc.disconnect(); tone.g.disconnect(); };
   }
 
   setAfGain(value01) {

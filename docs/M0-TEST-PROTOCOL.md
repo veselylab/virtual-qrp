@@ -47,6 +47,14 @@ Výstup: protokol JSON z každého zařízení a několik nahrávek WAV.
 
 13. V Safari Sdílet → Přidat na plochu. Spusť z ikony a zopakuj kroky 1–2 a 8. Ptá se znovu na mikrofon? Drží displej?
 
+## G. Diagnostika přeslechu (M0.1)
+
+16. Po CAL OK nastav hlasitost zařízení na maximum a během testu ji neměň. Nesahej na klíč.
+17. **Diagnostika přeslechu AF 0–100 % (~3 min).** Proběhne automaticky: klidový základ, čisté tóny f_b/2 a f_b/3 na čtyřech hlasitostech, pak provoz pásma při AF 0, 25, 50, 75 a 100 % (po 30 s).
+18. Pod tlačítkem se objeví tabulka a řádek **mechanismus**. **Uložit diagnostiku JSON.**
+19. Kontrola: zopakuj 16–18 s drátovými sluchátky. Falešné hrany mají zmizet (žádná akustická vazba).
+20. Pokud lze, zopakuj s jinou hlasitostí zařízení (např. 50 %) a zapiš ji do poznámek.
+
 ## Odevzdání
 
 14. Do poznámek zapiš: zařízení a verzi systému, prohlížeč, kde je klíč, hlasitost iPhonu při zapnutém mikrofonu (stejná / tišší / ze sluchátka), cokoli divného.

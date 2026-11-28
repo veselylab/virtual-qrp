@@ -52,6 +52,10 @@ def main():
         page.click('#traffic'); page.wait_for_timeout(1500); page.click('#traffic')
         page.evaluate('vqrpM0.runLoop()')
         page.wait_for_function("vqrpM0.protocol().tests.loop.length === 1", timeout=20000)
+        # Diagnostika přeslechu se zkráceným krokem (průchod kódem a struktura výsledku).
+        page.evaluate('vqrpM0.runXt({ stepSeconds: 3 })')
+        page.wait_for_function("vqrpM0.protocol().tests.xtSeries.length === 1", timeout=120000)
+        xt_text = page.inner_text('#xtSummary')
         proto = page.evaluate('vqrpM0.protocol()')
         page.click('#power')
         page.wait_for_function("vqrpM0.state()==='OFF'", timeout=10000)
@@ -71,8 +75,10 @@ def main():
         'worklet posílá ~60 zpráv/s': (proto['live'].get('workletLevelMsgsPerSec') or 0) >= 40,
         'test smyčky proběhl': len(proto['tests']['loop']) == 1,
         'verdikty v protokolu': 'P-01 nastavení mikrofonu respektováno' in proto.get('verdicts', {}),
+        'diagnostika: 5 kroků série, 8 tónů, souhrn': (lambda x: len(x['series']) == 5 and len(x['harmonics']) == 8 and x['summary'] is not None)(proto['tests']['xtSeries'][0]),
+        'diagnostika: tabulka v UI': 'mechanismus' in xt_text,
     }
-    print(json.dumps({'decoded': decoded, 'calibration': cal, 'protection': proto['protection'],
+    print(json.dumps({'decoded': decoded, 'xtSummary': xt_text, 'calibration': cal, 'protection': proto['protection'],
                       'audio': {k: proto['audio'][k] for k in ('sampleRate', 'baseLatency', 'outputLatency')},
                       'settingsCheck': proto['audio']['settingsCheck'], 'live': proto['live'],
                       'errors': errors, 'checks': checks}, ensure_ascii=False, indent=2))

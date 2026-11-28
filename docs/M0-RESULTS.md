@@ -7,10 +7,10 @@ Datum: 28. 11. 2026 · Node v22.23.5 · Chrome 153 (headless, virtuální mikrof
 
 | Oblast | Výsledek |
 | --- | --- |
-| `npm test` | 30 / 30 prošlo (~100 s) |
+| `npm test` | 36 / 36 prošlo (~100 s), včetně 6 testů analýzy přeslechu (M0.1) |
 | Testy CW QSO Trainer v1.2 nad záplatovaným jádrem | 54 / 54 (Z-TEST-01) |
-| E2E v Chrome, bzučák 2500 Hz | 11 / 11 kontrol (kalibrace 2499,7 Hz, 18,1 WPM, režim A, dekódováno `CQ CQ DE OK1JDV K`, VVV nevstoupilo do dekodéru) |
-| E2E v Chrome, bzučák 700 Hz | 11 / 11 kontrol (režim C — bez zpětné vazby reproduktoru) |
+| E2E v Chrome, bzučák 2500 Hz | 13 / 13 kontrol (M0.1 i průchod diagnostikou přeslechu) (kalibrace 2499,7 Hz, 18,1 WPM, režim A, dekódováno `CQ CQ DE OK1JDV K`, VVV nevstoupilo do dekodéru) |
+| E2E v Chrome, bzučák 700 Hz (M0) | 11 / 11 kontrol (režim C — bez zpětné vazby reproduktoru) |
 | Hromadný round-trip, 2 × 5000 relací (`BULK=5000`) | 333 781 znaků, přesnost 100,000 % pro každou rychlost 10–24 WPM, čisté CW i rukopis ±15 % |
 | C-01 synteticky (48 kHz, blok 128) | latence potvrzení hrany medián 10,7 ms, p95 12,0 ms, max 12,2 ms (4288 hran, 300–4200 Hz, 10–24 WPM) |
 | Přesnost délky značky | medián −0,9 ms, p95 −0,2 ms, max +4,2 ms (2144 značek) |
@@ -86,3 +86,23 @@ Rezerva = o kolik dB zůstala obálka na f_b pod prahem detektoru (záporná = p
 - **f_b 1,0–1,45 kHz (režim A) a režim B:** malá rezerva i u mírného reproduktoru. Ochranné pásmo G = 150 Hz je zde fyzikálně nedostatečné (zjištění F-1 v ADR).
 - **Režim D (700 Hz):** 0 hran, ale rezerva jen 1–2 dB. Křehké.
 - Výsledky jsou relativní k modelu. Skutečné hodnoty dá test přeslechu na zařízení (pole `tests.c06[].marginDb` v protokolu).
+
+## Zařízení: Chromebook, 28. 11. 2026 (první reálné měření)
+
+Chrome 158 na ChromeOS, mikrofon USB webkamera Logitech C920, reproduktory Chromebooku, 48 kHz, `baseLatency` 11 ms, `outputLatency` 22–34 ms.
+
+| Bod | Výsledek |
+| --- | --- |
+| P-01 getSettings | EC, NS, AGC vypnuto a potvrzeno; 2 kanály (informativní) |
+| Kalibrace | CAL OK: bzučák **1503,5 Hz**, 18,2 WPM, odstup 50 dB, poměr 2,8, asymetrie hran +5,5 ms. Předtím 20 s zámek na 431,6 Hz (F-6). |
+| Ochrana | režim A, p 600 Hz, notch 1503,5 Hz; přenos šumu pásma na f_b +17 dB (silná akustická vazba) |
+| Smyčka reproduktor → mikrofon | 8/8 impulzů, medián 163,9 ms (první pokus 0/8, nejspíš nízká hlasitost zařízení). Vstupní cesta ~130 ms (F-7). |
+| Doručení hrany na hlavní vlákno | medián 4,9 ms, p95 9,6 ms, max 30,8 ms |
+| P-03 | 60 zpráv workletu/s; 4 zastavení audio hodin, pravděpodobně při přepínání oken (F-9) |
+| P-10 Wake Lock | funguje, uvolní se při skrytí a znovu získá |
+| P-12 | 13× skrytí a návrat, bez selhání obnovy, mikrofon ani jednou neukončen |
+| **C-06 (6 × 60 s, AF 100 %)** | **FAIL ve všech šesti během:** 80–152 hran za minutu, 1–4 falešné znaky (E, I, S), rezerva −1,5 až −6,1 dB |
+
+Srovnání s modelem pro bzučák 1500 Hz: mírný reproduktor +17,9 dB, střední +9,1 dB, tvrdý +1,1 dB. Skutečný Chromebook je s rezervou −1,5 až −6,1 dB horší než nejtvrdší model.
+1504 Hz leží v zóně rizika z modelu: 2. harmonická složek kolem 752 Hz a 3. harmonická kolem 501 Hz, obojí uvnitř propusti 350–850 Hz.
+Mechanismus určí diagnostika přeslechu (M0.1). Detekce se do té doby nemění.

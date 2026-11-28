@@ -1,6 +1,6 @@
 # VIRTUAL QRP — M0: architektonická rozhodnutí (ADR)
 
-Stav: předloženo k nezávislému auditu · 28. 11. 2026
+Stav: předloženo k nezávislému auditu · 28. 11. 2026 · doplněno M0.1 (diagnostika přeslechu)
 Závazný podklad: Vývojová specifikace v1.1. DESIGN FREEZE platí, M0 se UI netýká (Z-MS-04).
 
 ## Cíl M0
@@ -74,6 +74,14 @@ P-01 hodnotí `echoCancellation`, `noiseSuppression`, `autoGainControl`. Počet 
 ### ADR-12 Harness není finální UI
 `index.html` je technický prototyp: POWER, lampy, AF GAIN, testy, protokol, diagnostika. Finální UI podle design freeze vznikne v M2. Kód harnessu (`m0/harness.js`) se do produktu nepřenáší, jádro (`m0/*.js` kromě harnessu) ano.
 
+### ADR-13 Diagnostika přeslechu jen měří (M0.1)
+Po C-06 FAIL na Chromebooku zadavatel nařídil: nejdřív měřit, potom opravovat. Diagnostika (`m0/xt-analysis.js`, tlačítko v harnessu) nemění detektor, kalibraci ani ochranu. Měří:
+1. klidový základ (výstup ztlumen),
+2. **test harmonických:** čistý sinus na f_b/2 a f_b/3 (−6 dBFS) při AF 25/50/75/100 %, úroveň na f_b ±25 Hz,
+3. **sérii provozu:** AF 0/25/50/75/100 %, stejný provoz jako C-06 (seed 2026), hrany, falešné znaky, rezerva, úrovně na f_b ±80 Hz a v propusti.
+
+Mechanismus se určí ze **sklonu úrovně na f_b vůči zisku výstupu** (dB/dB): ≈1 lineární přenos, ≈2 druhý řád (H2/IM2), ≈3 třetí řád. Fyzikální vlastnost, nevyžaduje model reproduktoru. Ověřeno testy v Node na syntetickém reproduktoru s H2, H3 a lineárním únikem.
+
 ## Zjištění pro zadavatele (rozhodnout po měření na zařízení)
 
 | ID | Zjištění | Návrh |
@@ -83,6 +91,10 @@ P-01 hodnotí `echoCancellation`, `noiseSuppression`, `autoGainControl`. Počet 
 | F-3 | V5 není implementováno (ADR-06). | Implementovat jen tehdy, když C-06 na zařízení selže při bzučáku mimo propust. |
 | F-4 | V6 splněno konstrukcí, ne limitérem (ADR-05). | Schválit. |
 | F-5 | Syntetická přesnost dekódování je 100 % (C-02 model). To o skutečném klíčování nic neříká. | Korpus reálných nahrávek z M0 (tlačítko Nahrát WAV) se stane regresním testem M1. |
+| F-6 | **Chromebook:** kalibrace se 20 s zamykala na 431,6 Hz místo bzučáku 1504 Hz. `pickTonePeak` hledá maximum spektra; šum pásma z reproduktoru (silná vazba) vytvořil v dlouhém okně vyšší vrchol než bzučák. | Po měření: hledat tón podle kontrastu klíč dole / nahoře (modulace), ne podle maxima. Zatím beze změny. |
+| F-7 | **Chromebook:** akustická smyčka 164 ms při `outputLatency` 25 ms → vstupní cesta (USB webkamera C920 + ChromeOS) ~130 ms. Dekódování to neovlivní (relativní časy), ale prodlouží reakci lampy KEY a spotřebuje rozpočet LINK C-07 (< 150 ms). | Změřit na iPhonu a s vestavěným mikrofonem. Do C-07 započítat vstupní latenci zařízení. |
+| F-8 | Generátor provozu dává stanicím odstup ±900 Hz od p, takže část tónů vychází pod 200 Hz i záporně. Takový provoz je nerealistický. | Opravit po sérii měření; zatím ponecháno kvůli porovnatelnosti s C-06 (seed 2026). |
+| F-9 | **Chromebook:** P-03 hlásí 4 zastavení audio hodin (minimum 0 %), pravděpodobně souběžně s přepínáním oken. | M0.1 zapisuje každé zastavení do událostí s časem. |
 
 ## Mapování předpokladů na měření M0
 
