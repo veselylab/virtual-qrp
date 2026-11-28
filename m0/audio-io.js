@@ -10,11 +10,22 @@ export const MIC_CONSTRAINTS = Object.freeze({ echoCancellation: false, noiseSup
 // informativní: detektor i záznam berou vždy kanál 0.
 const CHECK_KEYS = ['echoCancellation', 'noiseSuppression', 'autoGainControl'];
 
+// Skutečně použitá zařízení (M0.2). Chrome hlásí výchozí zařízení jako
+// deviceId 'default'; Safari výstupy nevypisuje (null).
+export async function listDevices(trackLabel = null) {
+  try {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    const ins = all.filter(d => d.kind === 'audioinput'), outs = all.filter(d => d.kind === 'audiooutput');
+    const def = (list) => (list.find(d => d.deviceId === 'default') || list[0])?.label || null;
+    return { input: trackLabel || def(ins), output: outs.length ? def(outs) : null, inputs: ins.map(d => d.label), outputs: outs.map(d => d.label) };
+  } catch { return { input: trackLabel, output: null, inputs: [], outputs: [] }; }
+}
+
 export class AudioIO {
   constructor({ onEvent = () => {}, onLevel = () => {}, onAudio = () => {}, onLifecycle = () => {} } = {}) {
     Object.assign(this, { onEvent, onLevel, onAudio, onLifecycle });
     this.ctx = null; this.stream = null; this.track = null;
-    this.levelCount = 0; this.output = { p: 600, notchHz: null };
+    this.levelCount = 0; this.output = { p: 600, notchHz: null, width: 500 };
     this.noiseSrc = null; this.trafficSrc = null;
   }
 
@@ -62,6 +73,7 @@ export class AudioIO {
     this.track.onmute = () => this.onLifecycle('mic', 'mute');
     this.track.onunmute = () => this.onLifecycle('mic', 'unmute');
     this.settingsCheck = await this.verifySettings();
+    this.devices = await listDevices(this.track.label);
   }
 
   connectSource() {
@@ -121,9 +133,10 @@ export class AudioIO {
   }
 
   // Šum pásma přes virtuální CW filtr (a notch), smyčka 8 s.
-  setBand({ p = 600, notchHz = null } = {}) {
-    this.output = { p, notchHz };
-    const r = renderReceiver({ fs: this.ctx.sampleRate, seconds: 8, p, notchHz, stations: [], noiseRms: 0.03, seed: 5 });
+  // M0.3: šířka filtru a notchHz jako číslo nebo pole (experiment plánu).
+  setBand({ p = 600, notchHz = null, width = 500 } = {}) {
+    this.output = { p, notchHz, width };
+    const r = renderReceiver({ fs: this.ctx.sampleRate, seconds: 8, p, width, notchHz, stations: [], noiseRms: 0.03, seed: 5 });
     this.noiseSrc = this.loopSource(this.makeBuffer(r.data), this.noiseGain, this.noiseSrc);
     if (this.trafficSrc) this.startTraffic();
   }
@@ -134,10 +147,10 @@ export class AudioIO {
   }
 
   // Provoz virtuálních stanic (60 s smyčka, seed) přes stejný filtr a notch.
-  startTraffic(seed = 2026) {
-    const { p, notchHz } = this.output;
-    const stations = makeTraffic({ seconds: 60, seed, stations: 8 });
-    const r = renderReceiver({ fs: this.ctx.sampleRate, seconds: 60, p, notchHz, stations, noiseRms: 0 });
+  startTraffic(seed = 2026, { seconds = 60, offsetRange = 900 } = {}) {
+    const { p, notchHz, width } = this.output;
+    const stations = makeTraffic({ seconds, seed, stations: 8, offsetRange });
+    const r = renderReceiver({ fs: this.ctx.sampleRate, seconds, p, width, notchHz, stations, noiseRms: 0 });
     this.trafficData = r.data;   // digitální reference pro diagnostiku přeslechu
     this.trafficSrc = this.loopSource(this.makeBuffer(r.data), this.trafficGain, this.trafficSrc);
     this.trafficGain.gain.setValueAtTime(1, this.ctx.currentTime);
@@ -188,7 +201,7 @@ export class AudioIO {
 
   info() {
     const c = this.ctx;
-    return { sampleRate: c.sampleRate, baseLatency: c.baseLatency ?? null, outputLatency: c.outputLatency ?? null, state: c.state, audioSession: this.audioSession, settingsCheck: this.settingsCheck };
+    return { sampleRate: c.sampleRate, baseLatency: c.baseLatency ?? null, outputLatency: c.outputLatency ?? null, state: c.state, audioSession: this.audioSession, settingsCheck: this.settingsCheck, devices: this.devices };
   }
 
   async stop() {

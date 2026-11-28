@@ -17,6 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WAV = sys.argv[1] if len(sys.argv) > 1 else '/tmp/vqrp-e2e.wav'
 FB = float(sys.argv[2]) if len(sys.argv) > 2 else 2500.0
 MODE = sys.argv[3] if len(sys.argv) > 3 else 'A'
+FUND = float(sys.argv[4]) if len(sys.argv) > 4 else None   # očekávaný základní tón bzučáku (profil jdv)
 CHROME = os.environ.get('CHROME', '/usr/bin/google-chrome')
 
 
@@ -56,6 +57,14 @@ def main():
         page.evaluate('vqrpM0.runXt({ stepSeconds: 3 })')
         page.wait_for_function("vqrpM0.protocol().tests.xtSeries.length === 1", timeout=120000)
         xt_text = page.inner_text('#xtSummary')
+        # M0.3: experiment kmitočtového plánu se zkrácenými kroky a použití doporučení.
+        page.evaluate('vqrpM0.runPlan({ stepSeconds: 2, keySeconds: 3 })')
+        page.wait_for_function("vqrpM0.protocol().tests.plan.length === 1", timeout=180000)
+        plan_text = page.inner_text('#planSummary')
+        # Doporučení na falešném mikrofonu (WAV bez klíčování v pravou chvíli) bývá
+        # prázdné; cestu „Použít doporučené“ proto ověříme na nejlepší dvojici pořadí.
+        page.evaluate("(() => { const q = vqrpM0.protocol().tests.plan[0].ranking.find(x => !x.inBand); vqrpM0.applyRecommendation({ fHz: q.fHz, p: q.p, width: q.width }); })()")
+        page.wait_for_timeout(500)
         proto = page.evaluate('vqrpM0.protocol()')
         page.click('#power')
         page.wait_for_function("vqrpM0.state()==='OFF'", timeout=10000)
@@ -77,8 +86,18 @@ def main():
         'verdikty v protokolu': 'P-01 nastavení mikrofonu respektováno' in proto.get('verdicts', {}),
         'diagnostika: 5 kroků série, 8 tónů, souhrn': (lambda x: len(x['series']) == 5 and len(x['harmonics']) == 8 and x['summary'] is not None)(proto['tests']['xtSeries'][0]),
         'diagnostika: tabulka v UI': 'mechanismus' in xt_text,
+        'zařízení zapsána v protokolu': bool((proto['audio'].get('devices') or {}).get('input')),
+        'složky bzučáku změřeny': proto['calibration'].get('buzzer') is not None,
+        'experiment: pořadí všech dvojic a doporučení': (lambda x: len(x['ranking']) == len(x['components']) * 6 and len(x['keying']) > 0 and 'recommendation' in x)(proto['tests']['plan'][0]),
+        'experiment: tabulka v UI': 'f_d' in plan_text,
+        'experiment: dvojice použita (detektor i výstup)': (lambda o, q: o is not None and o['fd'] == q['fHz'] and o['p'] == q['p'] and o['width'] == q['width'])(proto.get('override'), next(x for x in proto['tests']['plan'][0]['ranking'] if not x['inBand'])),
+        'stav po experimentu CAL_OK': proto['lifecycle'][-1]['event'] in ('override', 'plán', 'state'),
     }
-    print(json.dumps({'decoded': decoded, 'xtSummary': xt_text, 'calibration': cal, 'protection': proto['protection'],
+    if FUND:
+        bz = proto['calibration'].get('buzzer') or {}
+        checks['základní tón bzučáku do 1 %'] = abs((bz.get('fundamentalHz') or 0) - FUND) <= FUND * 0.01
+        checks['f_b = 3. harmonická'] = bz.get('fbHarmonic') == 3
+    print(json.dumps({'decoded': decoded, 'buzzer': proto['calibration'].get('buzzer'), 'devices': proto['audio'].get('devices'), 'xtSummary': xt_text, 'planSummary': plan_text, 'plan': proto['tests']['plan'][0]['recommendation'], 'override': proto.get('override'), 'calibration': cal, 'protection': proto['protection'],
                       'audio': {k: proto['audio'][k] for k in ('sampleRate', 'baseLatency', 'outputLatency')},
                       'settingsCheck': proto['audio']['settingsCheck'], 'live': proto['live'],
                       'errors': errors, 'checks': checks}, ensure_ascii=False, indent=2))

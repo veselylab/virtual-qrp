@@ -30,11 +30,12 @@ const BW4_Q = [0.5411961, 1.3065630];
 
 // Virtuální CW filtr: horní propust 4. řádu na p − šířka/2 a dolní propust
 // 4. řádu na p + šířka/2 (strmost 24 dB/okt.), volitelně notch na fNotch.
+// M0.3: notchHz smí být i pole kmitočtů (jen výstup, detekce se nemění).
 export function receiverFilter(fs, { p = 600, width = 500, notchHz = null, notchWidth = 120 } = {}) {
   const stages = [];
   for (const q of BW4_Q) stages.push(new Biquad(rbj('highpass', Math.max(20, p - width / 2), fs, q)));
   for (const q of BW4_Q) stages.push(new Biquad(rbj('lowpass', Math.min(fs / 2 - 100, p + width / 2), fs, q)));
-  if (notchHz) stages.push(new Biquad(rbj('notch', notchHz, fs, notchHz / notchWidth)));
+  for (const f of [].concat(notchHz ?? []).filter(Boolean)) stages.push(new Biquad(rbj('notch', f, fs, f / notchWidth)));
   return {
     process(x) { for (let i = 0; i < stages.length; i++) x = stages[i].process(x); return x; },
     processBuffer(buf) { for (let i = 0; i < buf.length; i++) buf[i] = this.process(buf[i]); return buf; },

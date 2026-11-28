@@ -16,10 +16,11 @@ GitHub Pages: nahrát obsah repozitáře do větve `main`, Settings → Pages �
 ## Testy
 
 ```bash
-npm test                 # 36 testů v Node (20+), bez npm balíčků (~2 min)
+npm test                 # 46 testů v Node (20+), bez npm balíčků (~2 min)
 npm run test:v12         # samostatně 54 testů CW QSO Trainer v1.2
 npm run test:bulk        # hromadný round-trip 2 × 5000 relací
 node tools/crosstalk-map.mjs 100      # mapa rizika přeslechu (model)
+node tools/plan-model.mjs slabý střední   # experiment kmitočtového plánu na modelu (M0.3)
 node tools/make-e2e-wav.mjs /tmp/e2e.wav 2500 && python3 tools/e2e-chrome.py /tmp/e2e.wav 2500 A
 ```
 
@@ -35,11 +36,12 @@ node tools/make-e2e-wav.mjs /tmp/e2e.wav 2500 && python3 tools/e2e-chrome.py /tm
 | `m0/traffic.js` | Deterministický provoz na pásmu (seed) |
 | `m0/decode.js` | Dekódování událostí Classifierem v1.2 |
 | `m0/xt-analysis.js` | Analýza diagnostiky přeslechu: úrovně, sklon dB/dB, mechanismus (M0.1) |
+| `m0/plan.js` | Experiment kmitočtového plánu: složky bzučáku, rezerva, klíčování, pořadí a doporučení dvojice (M0.3) |
 | `m0/audio-io.js` | Jediná vrstva nad Web Audio a mikrofonem |
 | `m0/capture-worklet.js` | Zachytávání surového zvuku (kalibrace, WAV) |
 | `m0/harness.js`, `index.html` | Prototyp pro testy na zařízení a protokol JSON |
 | `tests/` | Automatizované testy (`node --test`) |
-| `tools/` | v1.2 testy, mapa přeslechu, E2E v Chrome |
+| `tools/` | v1.2 testy, mapa přeslechu, model kmitočtového plánu, E2E v Chrome |
 | `docs/` | ADR, postup testu na zařízení, výsledky |
 
 ## Dokumenty

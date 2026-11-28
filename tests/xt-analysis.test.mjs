@@ -1,7 +1,7 @@
 // Diagnostika přeslechu: analýza pozná mechanismus podle sklonu dB/dB.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { analyzeSegment, slope, excessDb, afGain, afGainDb, summarizeSeries, TONE_LEVELS, SERIES_LEVELS } from '../m0/xt-analysis.js';
+import { analyzeSegment, slope, excessDb, afGain, afGainDb, summarizeSeries, toneComponents, saturationAf, TONE_LEVELS, SERIES_LEVELS } from '../m0/xt-analysis.js';
 import { whiteNoise } from '../m0/dsp.js';
 
 const FS = 48000, FB = 1504;
@@ -73,4 +73,31 @@ test('mechanismus 2. řádu ze série provozu (tón v propusti 752 Hz, reprodukt
   const sum = summarizeSeries({ baseline, series, harmonics: [] });
   assert.match(sum.mechanism, /2\. řád/);
   assert.equal(sum.firstAfWithFalseEdges, 75);
+});
+
+test('M0.2: bzučák s obdélníkovým průběhem 501 Hz → základní tón a pořadí harmonické f_b', () => {
+  const n = FS * 2, x = new Float32Array(n);
+  for (let i = 0; i < n; i++) x[i] = 0.2 * Math.sign(Math.sin(2 * Math.PI * 501.2 * i / FS));
+  const c = toneComponents(x, FS, { fb: 2506 });
+  assert.ok(Math.abs(c.fundamentalHz - 501.2) < 3, `základní ${c.fundamentalHz}`);
+  assert.equal(c.fbHarmonic, 5);
+  assert.equal(c.peaks[0].harmonic, 1);
+  assert.ok(c.peaks.some(p => p.harmonic === 3 && Math.abs(p.dbReStrongest + 9.5) < 2));
+});
+
+test('M0.2: saturace vstupu se pozná a verdikt je označen jako nespolehlivý', () => {
+  const rows = [25, 50, 75, 100].map((pct, i) => ({ k: 2, f0Hz: 750, afPct: pct, gainDb: afGainDb(pct), fundamentalDb: [-20, -9, -8.5, -8.4][i], harmonicDb: [-70, -55, -50, -47][i], edges: 0 }));
+  assert.equal(saturationAf(rows, 'fundamentalDb'), 75);
+  const sum = summarizeSeries({ baseline, series: [], harmonics: rows });
+  assert.equal(sum.reliable, false);
+  assert.match(sum.warnings.join(' '), /saturaci od AF 75/);
+  assert.match(sum.mechanism, /^NESPOLEHLIVÉ/);
+});
+
+test('M0.2: čistý sinus a slabý artefakt nevytvoří falešný základní tón', () => {
+  const n = FS * 2, x = new Float32Array(n);
+  for (let i = 0; i < n; i++) x[i] = 0.2 * Math.sin(2 * Math.PI * 2500 * i / FS) + 0.0014 * Math.sin(2 * Math.PI * 2140 * i / FS);
+  const c = toneComponents(x, FS, { fb: 2500 });
+  assert.equal(c.fundamentalHz, null);
+  assert.equal(c.fbHarmonic, null);
 });
