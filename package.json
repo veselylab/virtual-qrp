@@ -1,0 +1,14 @@
+{
+  "name": "virtual-qrp",
+  "version": "0.0.0-m0",
+  "private": true,
+  "description": "VIRTUAL QRP — By OK1JDV. Milník M0: ověření audio architektury.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "test:v12": "node tools/run-v12-tests.mjs",
+    "test:bulk": "BULK=5000 node --test tests/bulk.test.mjs",
+    "serve": "python3 -m http.server 8000"
+  },
+  "license": "UNLICENSED"
+}

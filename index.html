@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="VQRP M0">
+<link rel="manifest" href="manifest.webmanifest">
+<title>VIRTUAL QRP · M0 harness</title>
+<style>
+  :root { color-scheme: dark; --bg:#0b0f14; --panel:#151c25; --line:#2a3644; --text:#e6edf3; --muted:#93a1b0; --amber:#ffb547; --green:#5ee08f; --red:#ff6b6b; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif; padding: env(safe-area-inset-top) 12px 40px; }
+  main { max-width: 760px; margin: 0 auto; }
+  header { display:flex; justify-content:space-between; align-items:baseline; gap:8px; padding:12px 0 6px; flex-wrap:wrap; }
+  h1 { font-size:18px; margin:0; letter-spacing:.06em; }
+  h2 { font-size:13px; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); margin:18px 0 8px; }
+  .note { color:var(--muted); font-size:13px; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; margin-top:12px; }
+  button { font:inherit; color:inherit; background:#1d2733; border:1px solid #3a4a5c; border-radius:10px; padding:12px 14px; min-height:48px; cursor:pointer; }
+  button:active { transform: translateY(1px); }
+  button:disabled { opacity:.45; }
+  #power { width:100%; font-size:20px; font-weight:700; letter-spacing:.08em; min-height:64px; }
+  #power.on { border-color:var(--amber); color:var(--amber); }
+  .lamps { display:flex; gap:10px; margin-top:12px; }
+  .lamp { flex:1; text-align:center; padding:12px 6px; border-radius:10px; border:1px solid var(--line); background:#0f141b; color:#4b5866; font-weight:700; letter-spacing:.08em; font-size:14px; }
+  .lamp.on { color:#111; background:var(--amber); box-shadow:0 0 18px rgba(255,181,71,.55); }
+  #lampCAL.on { background:var(--green); box-shadow:0 0 18px rgba(94,224,143,.5); }
+  #key.on { background:var(--red); box-shadow:0 0 18px rgba(255,107,107,.6); }
+  #status { margin-top:12px; min-height:2.8em; color:var(--amber); }
+  #decoded { font:18px/1.5 var(--mono); white-space:pre-wrap; overflow-wrap:anywhere; background:#0a0e13; border:1px solid var(--line); border-radius:10px; padding:10px; min-height:3.2em; color:#b9f6c9; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
+  .grid button { width:100%; }
+  label.slider { display:flex; align-items:center; gap:10px; }
+  input[type=range] { flex:1; height:36px; }
+  textarea { width:100%; min-height:90px; font:14px var(--mono); color:var(--text); background:#0a0e13; border:1px solid var(--line); border-radius:10px; padding:8px; }
+  table { width:100%; border-collapse:collapse; font:13px var(--mono); }
+  th, td { text-align:left; padding:5px 4px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:400; width:42%; }
+  #log { font:12px/1.5 var(--mono); white-space:pre-wrap; color:var(--muted); max-height:260px; overflow:auto; margin:0; }
+  body:not([data-state="CAL_OK"]) .needs-cal { opacity:.45; pointer-events:none; }
+</style>
+<script>globalThis.VQRP_EMBED = true; // vypne autostart UI traineru v lib/v12/app.js</script>
+<script type="module" src="./m0/harness.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>VIRTUAL QRP · M0</h1>
+    <span class="note">technický prototyp, není finální UI · <span id="version"></span></span>
+  </header>
+
+  <section>
+    <button id="power">POWER</button>
+    <div class="lamps">
+      <div class="lamp" id="lampVVV">SEND VVV</div>
+      <div class="lamp" id="lampCAL">CAL OK</div>
+      <div class="lamp" id="key">KEY</div>
+    </div>
+    <div id="status" role="status" aria-live="polite"></div>
+    <h2>Dekódováno (jen diagnostika)</h2>
+    <div id="decoded">—</div>
+    <h2>AF GAIN</h2>
+    <label class="slider"><span>0</span><input id="af" type="range" min="0" max="100" value="50" aria-label="AF GAIN"><span>100</span></label>
+  </section>
+
+  <section class="needs-cal">
+    <h2>Testy na zařízení</h2>
+    <div class="grid">
+      <button id="traffic">Provoz pásma ▶</button>
+      <button id="loop">Test smyčky</button>
+      <button id="c06short">Přeslech 60 s</button>
+      <button id="c06long">Přeslech 10 min (C-06)</button>
+    </div>
+    <p class="note">Při testech přeslechu a smyčky nesahej na klíč a nastav hlasitost zařízení na maximum.</p>
+  </section>
+
+  <section>
+    <h2>Protokol</h2>
+    <textarea id="notes" placeholder="Poznámky testera: zařízení, prohlížeč, hlasitost na iPhonu při zapnutém mikrofonu, typ klíče a bzučáku, prostředí…"></textarea>
+    <div class="grid" style="margin-top:8px">
+      <button id="wav">Nahrát WAV 20 s</button>
+      <button id="export">Uložit protokol JSON</button>
+      <button id="copy" style="grid-column: span 2">Kopírovat protokol do schránky</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Diagnostika</h2>
+    <table id="diag"></table>
+    <h2>Události</h2>
+    <pre id="log"></pre>
+  </section>
+</main>
+</body>
+</html>
