@@ -1,0 +1,16 @@
+{
+ "version": "5.0",
+ "build": "c028e22c",
+ "files": {
+  "app.js": "d67d273c8dc4",
+  "zvuk.js": "c56d1f12b629",
+  "zaznam.js": "6e10fd54a7d3",
+  "pravidla.js": "d639c504e50e",
+  "../relace.js?v=3": "2460fd6b187d",
+  "../qso.js?v=3": "03f4f5ab8220",
+  "../ucho.js?v=4": "022f8f172203",
+  "../kalibrace.js?v=4": "4b49f7af0bef",
+  "../dekoder-05f27d9.js": "f8ab6d1c3608",
+  "../../lib/v12/app.js": "d6498a775311"
+ }
+}
