@@ -1,6 +1,6 @@
 // Porozumění relaci operátora a tah protistanice. Bez zvuku a bez UI, aby šlo testovat v Node.
 import { QSOEngine, RNG, levenshtein } from '../lib/v12/app.js';
-import { Qso } from './qso.js';
+import { Qso } from './qso.js?v=3';
 
 const CALL = /^(?:[A-Z]{1,2}|[A-Z]\d|\d[A-Z])\d{1,2}[A-Z]{1,4}(?:\/(?:P|M|MM|QRP))?$/;
 // Uvěřitelná značka: dvě až tři písmena za číslem, u novějších prefixů vždy tři.
@@ -42,15 +42,29 @@ export class Station {
     e.advanceTo(this.now); e.begin(); let s; do s = e.makeStation(his); while (!his && !REAL.test(s.call));
     e.station = s; s.wpm = Math.max(10, Math.min(24, w + e.rng.int(-1, 1))); e.state = 'waitMyIntro';
     let first = true; this.qso = new Qso({ me: this.myCall, station: s, rng: e.rng, month: this.month,
-      send: (text, last) => { e.state = last ? 'completePending' : 'waitMyClose'; e.send(text, first ? e.rng.int(1000, 3000) : undefined); first = false; },
+      send: (text, last) => { e.state = last ? 'completePending' : 'waitMyClose'; e.send(text, first ? e.rng.int(1000, 3000) : undefined); first = false; e.events = e.events.filter(x => x.type !== 'timeout' || x.serial === e.waitSerial).map(x => x.type === 'timeout' ? { ...x, at: x.at + 15000 } : x).sort((x, y) => x.at - y.at); },   // na čtení z karty je čas
       finish: () => { e.state = 'complete'; e.emit('complete'); } });
     this.qso.open(!!his);
   }
   say(text, wpm) {
-    const his = this.station?.call || '', t = text === 'QRZ?' && this.eng ? `${this.myCall} DE ${his} KN` : text;   // druhá urgence
+    this.undo = null; const his = this.station?.call || '', t = text === 'QRZ?' && this.eng ? `${this.myCall} DE ${his} KN` : text;   // druhá urgence
     this.onTx({ text: t, wpm: Math.max(10, Math.min(24, wpm)), call: his });
   }
   open(on) { this.eng?.setTurnOpen(on, this.now); }
+  // Operátor právě klíčuje: protistanice nezačne vysílat, dokud není chvíli ticho.
+  keying() { this.eng?.keyActivity(this.now, false); }
+
+  // Operátor po krátké pauze pokračuje dřív, než protistanice začala: odpověď se zruší a relace se vyhodnotí znovu celá.
+  save() {
+    const e = this.eng, q = this.qso;
+    this.undo = { at: this.now, eng: e, qso: q, myCall: this.myCall, asked: this.asked, e: e && { state: e.state, rxEndsAt: e.rxEndsAt, wpm: e.station?.wpm }, q: q && { seen: q.seen, name: q.name, style: q.style, gave: { ...q.gave }, asks: q.asks, over: q.over, last: q.last } };
+  }
+  get canResume() { return !!this.undo && this.now - this.undo.at < 4000 && this.state !== 'complete'; }
+  resume() {
+    const u = this.undo; this.undo = null; Object.assign(this, { eng: u.eng, qso: u.qso, myCall: u.myCall, asked: u.asked });
+    if (u.eng) { u.eng.state = u.e.state; u.eng.rxEndsAt = u.e.rxEndsAt; if (u.eng.station) u.eng.station.wpm = u.e.wpm; u.eng.events = []; u.eng.waitSerial++; if (this.now > u.eng.now) u.eng.advanceTo(this.now); }
+    if (u.qso) Object.assign(u.qso, u.q);
+  }
   advance(now) { if (now > this.now) { this.now = now; this.eng?.advanceTo(now); } }
 
   // Operátor dovysílal. Vrací, co z toho protistanice pochopila.
@@ -58,7 +72,7 @@ export class Station {
     let text = clean(raw);
     const w = words(text), cq = w.includes('CQ') || /(?:^|\s)C\s?Q(?=\s|$)/.test(text), active = this.active;
     if (w.join('').length < 3 && !text.includes('?')) return { kind: 'noise' };
-    const call = findCall(text, this.myCall);
+    const call = findCall(text, this.myCall); this.save();
 
     if (cq || (!active && this.asked && call)) {                     // všeobecná výzva
       if (!call) { this.asked = true; this.say('QRZ? QRZ? K', wpm); return { kind: 'noCall' }; }
