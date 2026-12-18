@@ -1,5 +1,6 @@
 // Virtual QRP, režim CALL: mikrofon -> dekodér z CW pásky -> protistanice -> reproduktor.
-import { Station, keying, clean, isTerminal } from './relace.js';
+import { Station, keying, clean } from './relace.js';
+import { LABEL, patience } from './qso.js';
 import { RNG } from '../lib/v12/app.js';
 
 const $ = id => document.getElementById(id), out = $('out'), hint = $('hint');
@@ -9,9 +10,10 @@ const DEAF = 350;                                   // ms ticha po protistanici,
 
 let ctx = null, stream = null, src = null, node = null, mute = null, osc = null, wake = null;
 let dec = null, dx = null, on = false, plain = false, clock = [0, 0];
-let turn = null, seen = -1, play = null, deafUntil = 0, heard = null, dxMarks = [], mine = [], wpm = 18;
+let turn = null, seen = -1, play = null, heard = null, dxMarks = [], mine = [], wpm = 18;
 
 const say = t => { if ($('msg').textContent !== t) $('msg').textContent = t; };
+const plainText = cs => Decoder.text(cs).replace(/<(KN|SK|BK|AR)>/g, '$1');
 const utc = () => new Date().toISOString().slice(11, 16) + ' UTC';
 const now = () => clock[0] + Math.min(300, performance.now() - clock[1]);   // čas dekodéru v ms
 
@@ -29,18 +31,18 @@ function listen() {
   if (got.length || dec.version !== seen) {
     seen = dec.version;
     if (!turn && (got.length || tail.length)) { turn = { cs: [], el: line(dx.myCall || 'Ty', 'me'), tail: [] }; dx.open(true); }
-    if (turn) { turn.cs.push(...got); mine.push(...got); mine = mine.slice(-60); turn.tail = tail; follow(() => { turn.el.t.textContent = Decoder.text(turn.cs.concat(tail)); }); }
+    if (turn) { turn.cs.push(...got); mine.push(...got); mine = mine.slice(-60); turn.tail = tail; follow(() => { turn.el.t.textContent = plainText(turn.cs.concat(tail)); }); }
   }
   if (!turn || dec.key) return;
   const T = dec.time.T, F = Math.max(1, dec.time.fF || 1), quiet = dec.ms - dec.lastMark, text = clean(Decoder.text(turn.cs.concat(turn.tail)));
-  if (quiet < (isTerminal(text) ? Math.max(700, 12 * T * F) : Math.max(3000, 30 * T * F))) return;
+  if (quiet < patience(text, T, F, dx.active, dx.style)) return;
   dec.flush(); turn.cs.push(...dec.done.splice(0)); mine.push(...turn.cs.slice(-40)); seen = dec.version;
-  const raw = Decoder.text(turn.cs).trim(), el = turn.el; turn = null; dx.open(false);
+  const raw = Decoder.text(turn.cs).trim(), turnCs = turn.cs, el = turn.el; turn = null; dx.open(false);
   if (!raw) { el.p.remove(); if (!out.children.length) out.append(hint); return; }
-  el.t.textContent = raw; wpm = 1200 / T;
-  const r = dx.receive(raw, wpm);
+  el.t.textContent = plainText(turnCs).trim(); wpm = 1200 / T;
+  const before = info; info = ''; const r = dx.receive(raw, wpm);
   if (r.call) { store.set('call', r.call); el.s.textContent = r.call + ' · ' + utc(); }
-  info = { cq: 'Výzva přijata, čekej na odpověď.', direct: 'Voláš ' + r.his + ', čekej.', noCall: 'Značku jsem nepřečetl.', noise: '', ignored: 'Začni výzvou CQ … DE … K.', qrl: 'Nikdo se neozval, kmitočet je volný.' }[r.kind] || '';
+  info = r.kind === 'noise' ? before : { cq: 'Výzva přijata, čekej na odpověď.', direct: 'Voláš ' + r.his + ', čekej.', noCall: 'Značku jsem nepřečetl.', ignored: 'Začni výzvou CQ … DE … K.', qrl: 'Nikdo se neozval, kmitočet je volný.' }[r.kind] || info;
 }
 let info = '';
 
@@ -52,12 +54,12 @@ function transmit({ text, wpm: w, call }) {
   for (const m of k.marks) { const a = at + m.t0 / 1000, b = at + m.t1 / 1000; g.gain.setValueAtTime(0, a); g.gain.linearRampToValueAtTime(0.5, a + 0.005); g.gain.setValueAtTime(0.5, b - 0.005); g.gain.linearRampToValueAtTime(0, b); }
   osc.start(at); osc.stop(at + k.end / 1000 + 0.05);
   const t0 = now() + 60; dxMarks = k.marks.map(m => ({ t0: t0 + m.t0, t1: t0 + m.t1 }));
-  heard = play = { k, t0, n: 0, el: line(call || 'Protistanice', 'dx') }; deafUntil = performance.now() + 60 + k.end + DEAF; info = '';
+  heard = play = { k, at, t0, n: 0, el: line(call || 'Protistanice', 'dx') }; info = '';
 }
-function reveal() { // text naskakuje spolu se zvukem
-  const t = now() - play.t0; let n = play.n; while (n < play.k.chars.length && play.k.chars[n].t1 < t) n++;
+function reveal() { // text naskakuje spolu se zvukem; měří se hodinami zvuku, ať appka nezačne poslouchat dřív, než dohraje
+  const t = (ctx.currentTime - play.at) * 1000; let n = play.n; while (n < play.k.chars.length && play.k.chars[n].t1 < t) n++;
   if (n !== play.n) { play.n = n; follow(() => { play.el.t.textContent = play.k.chars.slice(0, n).map(c => c.c + (c.sp ? ' ' : '')).join(''); }); }
-  if (performance.now() > deafUntil) { play = null; dec.endSegment(); dec.resetChain(dec.n); seen = dec.version; }
+  if (t > play.k.end + DEAF) { play = null; dec.endSegment(); dec.resetChain(dec.n); seen = dec.version; }
 }
 
 /* ---------- zvuk ---------- */
@@ -82,7 +84,7 @@ async function start() {
       node = new AudioWorkletNode(ctx, 'tap'); node.port.onmessage = e => feed(e.data); src.connect(node); node.connect(mute);
     } catch { usePlain(); }
     dec = new Decoder(ctx.sampleRate); clock = [0, performance.now()]; turn = play = heard = null; seen = -1; dxMarks = []; mine = []; info = '';
-    dx = new Station({ myCall: store.get('call'), onTx: transmit, onState: (s, st) => { info = s === 'complete' ? `Spojení hotové: ${st.call}, ${st.name}, ${st.qth}. Můžeš volat znovu.` : 'Protistanice odešla. Zavolej znovu CQ.'; } });
+    dx = new Station({ myCall: store.get('call'), onTx: transmit, onState: (s, st) => { info = s === 'complete' ? `Spojení hotové: ${st.call}${st.met ? `, ${st.name}, ${st.qth}` : ''}.` : 'Protistanice odešla. Zavolej znovu CQ.'; } });
     const own = ctx; own.onstatechange = () => { if (on && own === ctx && own.state !== 'running' && !document.hidden) own.resume().catch(() => {}); };
     stream.getAudioTracks()[0].onended = () => stop('Mikrofon převzala jiná aplikace. Zapni mě znovu.');
     on = true; $('go').textContent = 'Vypnout'; $('go').classList.add('on'); awake();
@@ -121,7 +123,7 @@ function frame() {
   const n = performance.now(); if (on) { et += Math.min(500, n - last); dx.advance(et); if (play) reveal(); else listen(); } last = n;
   drawTape(); if (!on) return;
   if (n - clock[1] > 2500) { if (ctx.state !== 'running') { ctx.resume().catch(() => {}); say('Klepni na obrazovku, ať se zvuk rozběhne.'); } else if (!plain) { usePlain(); clock[1] = n; } else stop('Mikrofon se odmlčel. Zapni mě znovu.'); return; }
-  say(play ? 'Vysílá protistanice, poslouchej.' : turn ? 'Vysíláš.' : info || 'Připraveno, klíčuj.');
+  say(play ? 'Vysílá protistanice, poslouchej.' : turn ? 'Vysíláš.' : info || (dx.active && dx.style ? 'Jsi na řadě · ' + LABEL[dx.style] : 'Připraveno, klíčuj.'));
   $('num').textContent = dec.f ? Math.round(dec.f) + ' Hz · ' + Math.round(dec.wpm) + ' WPM' : 'hledám tón';
 }
 $('go').onclick = () => on ? stop() : start();
