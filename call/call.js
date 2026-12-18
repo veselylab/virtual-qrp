@@ -1,7 +1,8 @@
 // Virtual QRP, režim CALL: mikrofon -> dekodér z CW pásky -> protistanice -> reproduktor.
 import { Station, keying, clean } from './relace.js?v=3';
 import { LABEL, patience } from './qso.js?v=3';
-import { Ear } from './ucho.js?v=3';
+import { Ear, NEAR } from './ucho.js?v=4';
+import { vvv, settle, verdict } from './kalibrace.js?v=4';
 import { RNG } from '../lib/v12/app.js';
 
 const $ = id => document.getElementById(id), out = $('out'), hint = $('hint');
@@ -10,7 +11,8 @@ const CODE = Object.fromEntries(Object.entries(MORSE).map(([a, b]) => [b, a]));
 const TAIL = 110;                                   // ms po konci zvuku, než ho mikrofon přestane slyšet
 
 let ctx = null, stream = null, src = null, node = null, mute = null, osc = null, wake = null;
-let dec = null, dx = null, on = false, plain = false, clock = [0, 0];
+let dec = null, scout = null, dx = null, on = false, plain = false, clock = [0, 0];
+let other = [], strange = 0;                        // co slyší druhý dekodér na jiném tónu
 let turn = null, prev = null, seen = -1, play = null, heard = null, dxMarks = [], mine = [], wpm = 18;
 
 const say = t => { if ($('msg').textContent !== t) $('msg').textContent = t; };
@@ -26,8 +28,27 @@ function line(who, cls) {
 }
 const follow = f => { const near = out.scrollHeight - out.scrollTop - out.clientHeight < 90; f(); if (near) out.scrollTop = 1e9; };
 
+/* ---------- kalibrace ---------- */
+// Když je tón zamčený, druhý dekodér hlídá, jestli se neozývám na jiném. Pozná mě podle VVV nebo podle značky.
+function retune() {
+  strange = 0; if (!dec.cal) return;
+  if (!scout.f || Math.abs(scout.f - dec.cal) <= NEAR) { scout.done.length = 0; other = []; return; }
+  other.push(...scout.done.splice(0)); other = other.slice(-60);
+  let cs = other.concat(scout.good() ? scout.tail : []), i = cs.length - 1; while (i > 0 && cs[i].t0 - cs[i - 1].t1 < 4000) i--;
+  if (i > 0) { cs = cs.slice(i); other = other.slice(i); }      // jen poslední relace
+  const text = clean(Decoder.text(cs)), v = vvv(text);
+  if (v?.n >= 3 && v.bad <= v.n / 3 || [dx.myCall, dx.active && dx.station?.call].some(c => c && text.includes(c))) {
+    [dec, scout] = [scout, dec]; dec.cal = scout.cal = 0; dec.done.unshift(...other); other = []; seen = -1; if (turn) { turn.el.p.remove(); turn = null; }
+  } else if (cs.length > 5 && dec.ms - dec.lastMark > 4000 && scout.ms - scout.lastMark < 4000) strange = scout.f;
+}
+function calibrate(v) {
+  if (v.n < 3 && dec.cal && !v.bad) return 'CAL OK';          // doťuknuté véčko po hotové kalibraci
+  const r = verdict(v, dec.snr); if (r.ok) dec.cal = dec.tone; return r.text;
+}
+
 /* ---------- moje relace ---------- */
 function listen() {
+  retune();
   const got = dec.done.splice(0), tail = dec.good() ? dec.tail : [];
   if (got.length || dec.version !== seen) {
     seen = dec.version;
@@ -37,15 +58,18 @@ function listen() {
   }
   if (dec.marks.length && dec.ms - dec.lastMark < 200) dx.keying();
   if (!turn || dec.key) return;
-  const T = dec.time.T, F = Math.max(1, dec.time.fF || 1), quiet = dec.ms - dec.lastMark, text = clean(Decoder.text(turn.cs.concat(turn.tail)));
-  if (quiet < patience(text, T, F, dx.active, dx.style)) return;
+  const T = dec.time.T, F = Math.max(1, dec.time.fF || 1), quiet = dec.ms - dec.lastMark, text = clean(Decoder.text(turn.cs.concat(turn.tail))), w = vvv(text);
+  if (quiet < (w && !w.rest && (w.n > 2 || dec.cal) ? settle(T, F) : patience(text, T, F, dx.active, dx.style))) return;
   dec.flush(); turn.cs.push(...dec.done.splice(0)); mine.push(...turn.cs.slice(-40)); seen = dec.version;
-  const raw = Decoder.text(turn.cs).trim(), turnCs = turn.cs, el = turn.el; prev = turn; turn = null; dx.open(false);
+  let raw = Decoder.text(turn.cs).trim(); const turnCs = turn.cs, el = turn.el; prev = turn; turn = null; dx.open(false);
   if (!raw) { el.p.remove(); if (!out.children.length) out.append(hint); return; }
   el.t.textContent = plainText(turnCs).trim(); wpm = 1200 / T;
+  const v = vvv(raw); let cal = '';
+  if (v && (v.n > 2 || !v.rest)) { cal = calibrate(v); if (cal === 'CAL OK') cal += dx.active ? ', pokračuj.' : ', volej CQ.'; raw = v.rest; if (!raw) { prev = null; info = cal; return; } }
   const before = info; info = ''; const r = dx.receive(raw, wpm);
+  if (['cq', 'direct', 'qso'].includes(r.kind)) dec.cal = dec.tone;     // i z přečtené relace je tón jasný
   if (r.call) { store.set('call', r.call); el.s.textContent = r.call + ' · ' + utc(); }
-  info = r.kind === 'noise' ? before : { cq: 'Výzva přijata, čekej na odpověď.', direct: 'Voláš ' + r.his + ', čekej.', noCall: 'Značku jsem nepřečetl.', ignored: 'Začni výzvou CQ … DE … K.', qrl: 'Nikdo se neozval, kmitočet je volný.' }[r.kind] || info;
+  info = r.kind === 'noise' || (cal && r.kind === 'ignored') ? cal || before : { cq: 'Výzva přijata, čekej na odpověď.', direct: 'Voláš ' + r.his + ', čekej.', noCall: 'Značku jsem nepřečetl.', ignored: 'Začni výzvou CQ … DE … K.', qrl: 'Nikdo se neozval, kmitočet je volný.' }[r.kind] || info;
 }
 let info = '';
 
@@ -54,7 +78,7 @@ function transmit({ text, wpm: w, call }) {
   const k = keying(text, w, CODE, new RNG((text.length * 7919 + Math.round(w * 100)) >>> 0)), id = [...(call || 'QRZ')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
   const at = ctx.currentTime + 0.06, g = ctx.createGain(); osc = ctx.createOscillator();
   // tón protistanice je od toho mého dost daleko, aby se její dozvuk nepletl do příjmu
-  const mineF = dec.f || 620, off = 160 + id % 60; osc.frequency.value = mineF < 700 ? mineF + off : mineF - off; g.gain.value = 0; osc.connect(g); g.connect(ctx.destination);
+  const mineF = dec.cal || dec.f || 620, off = 160 + id % 60; osc.frequency.value = mineF < 700 ? mineF + off : mineF - off; g.gain.value = 0; osc.connect(g); g.connect(ctx.destination);
   for (const m of k.marks) { const a = at + m.t0 / 1000, b = at + m.t1 / 1000; g.gain.setValueAtTime(0, a); g.gain.linearRampToValueAtTime(0.5, a + 0.005); g.gain.setValueAtTime(0.5, b - 0.005); g.gain.linearRampToValueAtTime(0, b); }
   osc.start(at); osc.stop(at + k.end / 1000 + 0.05);
   const t0 = now() + 60; dxMarks = k.marks.map(m => ({ t0: t0 + m.t0, t1: t0 + m.t1 }));
@@ -63,7 +87,7 @@ function transmit({ text, wpm: w, call }) {
 function reveal() { // text naskakuje spolu se zvukem; měří se hodinami zvuku, ať appka nezačne poslouchat dřív, než dohraje
   const t = (ctx.currentTime - play.at) * 1000; let n = play.n; while (n < play.k.chars.length && play.k.chars[n].t1 < t) n++;
   if (n !== play.n) { play.n = n; follow(() => { play.el.t.textContent = play.k.chars.slice(0, n).map(c => c.c + (c.sp ? ' ' : '')).join(''); }); }
-  if (t > play.k.end + TAIL) { dec.reopen(play.f); play = prev = null; seen = dec.version; }
+  if (t > play.k.end + TAIL) { dec.reopen(play.f); scout.reopen(play.f); play = prev = null; seen = dec.version; }
 }
 
 /* ---------- zvuk ---------- */
@@ -72,7 +96,7 @@ process(a){const c=a[0][0];if(c)for(let k=0;k<c.length;k++){this.b[this.i++]=c[k
 function feed(x) {
   if (!on) return;
   if (play) x.fill(0);                              // vlastní zvuk appka neposlouchá
-  dec.push(x); clock = [dec.ms, performance.now()];
+  scout.push(x.slice()); dec.push(x); clock = [dec.ms, performance.now()];
 }
 function usePlain() { node?.disconnect(); plain = true; node = ctx.createScriptProcessor(1024, 1, 1); node.onaudioprocess = e => feed(e.inputBuffer.getChannelData(0).slice()); src.connect(node); node.connect(mute); }
 async function start() {
@@ -87,7 +111,7 @@ async function start() {
       const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' })); await ctx.audioWorklet.addModule(url); URL.revokeObjectURL(url);
       node = new AudioWorkletNode(ctx, 'tap'); node.port.onmessage = e => feed(e.data); src.connect(node); node.connect(mute);
     } catch { usePlain(); }
-    dec = new Ear(ctx.sampleRate); clock = [0, performance.now()]; turn = prev = play = heard = null; seen = -1; dxMarks = []; mine = []; info = '';
+    dec = new Ear(ctx.sampleRate); scout = new Ear(ctx.sampleRate); other = []; clock = [0, performance.now()]; turn = prev = play = heard = null; seen = -1; dxMarks = []; mine = []; info = '';
     dx = new Station({ myCall: store.get('call'), onTx: transmit, onState: (s, st) => { info = s === 'complete' ? `Spojení hotové: ${st.call}${st.met ? `, ${st.name}, ${st.qth}` : ''}.` : 'Protistanice odešla. Zavolej znovu CQ.'; } });
     const own = ctx; own.onstatechange = () => { if (on && own === ctx && own.state !== 'running' && !document.hidden) own.resume().catch(() => {}); };
     stream.getAudioTracks()[0].onended = () => stop('Mikrofon převzala jiná aplikace. Zapni mě znovu.');
@@ -127,8 +151,8 @@ function frame() {
   const n = performance.now(); if (on) { et += Math.min(500, n - last); dx.advance(et); if (play) reveal(); else listen(); } last = n;
   drawTape(); if (!on) return;
   if (n - clock[1] > 2500) { if (ctx.state !== 'running') { ctx.resume().catch(() => {}); say('Klepni na obrazovku, ať se zvuk rozběhne.'); } else if (!plain) { usePlain(); clock[1] = n; } else stop('Mikrofon se odmlčel. Zapni mě znovu.'); return; }
-  say(play ? 'Vysílá protistanice, poslouchej.' : turn ? 'Vysíláš.' : info || (dx.active && dx.style ? 'Jsi na řadě · ' + LABEL[dx.style] : 'Připraveno, klíčuj.'));
-  $('num').textContent = dec.f ? Math.round(dec.f) + ' Hz · ' + Math.round(dec.wpm) + ' WPM' : 'hledám tón';
+  say(play ? 'Vysílá protistanice, poslouchej.' : turn ? 'Vysíláš.' : strange ? `Slyším jiný tón, ${Math.round(strange)} Hz. Tvůj? Dej VVV.` : info || (dx.active && dx.style ? 'Jsi na řadě · ' + LABEL[dx.style] : dec.cal ? 'Připraveno, klíčuj.' : 'Zaklíčuj VVV, nebo rovnou CQ.'));
+  $('num').textContent = dec.f ? (dec.cal ? 'CAL ' : '') + Math.round(dec.f) + ' Hz · ' + Math.round(dec.wpm) + ' WPM' : 'hledám tón';
 }
 $('go').onclick = () => on ? stop() : start();
 $('clr').onclick = () => { out.replaceChildren(hint); if (turn) turn.el = line(dx.myCall || 'Ty', 'me'); };
