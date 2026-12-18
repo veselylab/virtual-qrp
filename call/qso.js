@@ -63,6 +63,7 @@ export class Qso {
       return this.tx(`R ${dear} = HR ${s.pwr} W ES ${s.ant} = WX ${s.wx} TEMP ${s.temp} C = TNX FER FB QSO 73 = ${this.id} KN`);
     }
     if ((r.name || r.qth) && !this.gave.name) { this.style = 'op'; this.gave.name = true; this.gave.b73 = false; return this.tx(`${this.id} = R TNX ${dear} = OP ${s.name} = QTH ${s.qth} = ${this.id} KN`); }
+    if (!words(r.text).some(w => !/\d|^(?:DE|K|KN|R|AR|BK|=|E)$/.test(w))) return this.tx(this.last);   // jen značky: zopakuje svou relaci
     this.gave.b73 = true; return this.tx(`R R TNX INFO = 73 ${this.id} KN`);
   }
 
@@ -84,8 +85,10 @@ export function patience(text, T, F, active, style) {
   const w = words(text), last = w[w.length - 1] || '', dits = k => k * T * F;
   if (/(?:^|\s)(?:SK|VA)\s+(?:E\s*E|I)$/.test(text)) return Math.max(700, dits(12));
   if (/(?:^|\s)(?:SK|VA)(?:\s+E)?$/.test(text) && active && style === 'old') return Math.max(1500, dits(24));   // ještě může přijít E E
+  if (w.length > 2 && /^[ET]$/.test(last) && /^(?:K|KN|BK|SK|VA|AR)$/.test(w[w.length - 2])) return Math.max(700, dits(12));   // ťuknutí po konci
   if (w.length > 1 && /^(?:K|KN|BK|SK|VA|AR)$/.test(last)) return Math.max(700, dits(12));
-  if (last.endsWith('?')) return Math.max(1800, dits(26));                                                    // po HW CPY? se často pokračuje
+  if (active && /(?:^|\s)(?:HW|CPY)\s*\?$/.test(text)) return Math.max(3500, dits(45));                        // po HW CPY? ještě přijdou značky a KN
+  if (last.endsWith('?')) return Math.max(1500, dits(22));
   if (last === '=') return Math.max(8000, dits(80));
   return active ? Math.max(4500, dits(45)) : Math.max(3000, dits(30));
 }
