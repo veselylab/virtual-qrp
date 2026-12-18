@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<title>Virtual QRP – CALL</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Zaklíčuj CQ a odpoví ti virtuální protistanice.">
+<meta name="theme-color" content="#f5e39b" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#d8c67c" media="(prefers-color-scheme: dark)">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#14122b);--ink:light-dark(#1d1a63,#ebe8fb);--dim:light-dark(#5d5a8c,#a6a1cf);--line:light-dark(#dcdaee,#322e5c);--tape:light-dark(#f5e39b,#d8c67c);--pen:#1d1a63;--dx:light-dark(#c2240f,#ff7a66)}
+*{box-sizing:border-box;min-width:0}
+html{height:100%;background:var(--bg)}
+body{margin:0;position:fixed;inset:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Avenir Next",system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden;-webkit-text-size-adjust:100%}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:3px solid var(--dx);outline-offset:2px}
+#top{background:var(--tape);padding-top:env(safe-area-inset-top,0px);flex:none}
+#tape{display:block;width:100%;height:112px;color:var(--pen)}
+#note{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:0 20px;min-height:52px;border-bottom:1px solid var(--line);flex:none}
+#msg{font-weight:600}
+#num{flex:none;color:var(--dim);font-size:15px;white-space:nowrap;font-variant-numeric:tabular-nums}
+#out{flex:1;overflow-y:auto;padding:14px 20px 24px;font:700 25px/1.32 "DIN Alternate","Avenir Next",system-ui,sans-serif;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
+#out p{margin:0 0 16px}
+#out small{display:block;font:500 14px/1.5 "Avenir Next",system-ui,sans-serif;color:var(--dim)}
+#out .dx span{color:var(--dx)}
+#out.blind .dx span{filter:blur(9px)}
+#out .draft{opacity:.6}
+#hint{font:500 17px/1.5 "Avenir Next",system-ui,sans-serif;color:var(--dim);max-width:34ch}
+#hint b{color:var(--ink)}
+#bar{flex:none;padding:4px 20px calc(14px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line)}
+#bar div{display:flex;justify-content:space-between}
+#bar div button{min-height:46px;font-weight:600;font-size:15px}
+#go{width:100%;min-height:60px;border-radius:14px;background:var(--ink);color:var(--bg);font-size:19px;font-weight:700}
+#go.on{background:none;color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink)}
+@media(min-width:700px){#note,#out,#bar{padding-inline:max(20px,calc(50vw - 360px))}}
+@media(max-height:560px){#tape{height:80px}#go{min-height:46px}}
+</style>
+</head>
+<body>
+<header id="top"><canvas id="tape" role="img" aria-label="Páska: tvoje značky modře, protistanice červeně"></canvas></header>
+<div id="note"><span id="msg" role="status">Vypnuto. Verze 4</span><span id="num"></span></div>
+<main id="out"><p id="hint">Klepni na Zapnout a zaklíčuj <b>VVV VVV VVV</b>. Appka si vezme tvůj tón a cizí zvuky bude ignorovat. Pak volej, třeba <b>CQ CQ DE OK1JDV OK1JDV K</b>, a ozve se ti protistanice.</p></main>
+<footer id="bar">
+  <div><button id="clr">Smazat</button><button id="blind" aria-pressed="false">Skrýt text protistanice</button></div>
+  <button id="go">Zapnout</button>
+</footer>
+<script src="dekoder-05f27d9.js"></script>
+<script>globalThis.VQRP_EMBED = true;</script>
+<script type="module" src="call.js?v=4"></script>
+</body>
+</html>
