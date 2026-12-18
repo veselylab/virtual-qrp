@@ -1,16 +1,17 @@
 // Virtual QRP, režim CALL: mikrofon -> dekodér z CW pásky -> protistanice -> reproduktor.
-import { Station, keying, clean } from './relace.js';
-import { LABEL, patience } from './qso.js';
+import { Station, keying, clean } from './relace.js?v=3';
+import { LABEL, patience } from './qso.js?v=3';
+import { Ear } from './ucho.js?v=3';
 import { RNG } from '../lib/v12/app.js';
 
 const $ = id => document.getElementById(id), out = $('out'), hint = $('hint');
 const store = { get: k => { try { return localStorage.getItem('vqrp-' + k) || ''; } catch { return ''; } }, set: (k, v) => { try { localStorage.setItem('vqrp-' + k, v); } catch {} } };
 const CODE = Object.fromEntries(Object.entries(MORSE).map(([a, b]) => [b, a]));
-const DEAF = 350;                                   // ms ticha po protistanici, než dozní repráček a místnost
+const TAIL = 110;                                   // ms po konci zvuku, než ho mikrofon přestane slyšet
 
 let ctx = null, stream = null, src = null, node = null, mute = null, osc = null, wake = null;
 let dec = null, dx = null, on = false, plain = false, clock = [0, 0];
-let turn = null, seen = -1, play = null, heard = null, dxMarks = [], mine = [], wpm = 18;
+let turn = null, prev = null, seen = -1, play = null, heard = null, dxMarks = [], mine = [], wpm = 18;
 
 const say = t => { if ($('msg').textContent !== t) $('msg').textContent = t; };
 const plainText = cs => Decoder.text(cs).replace(/<(KN|SK|BK|AR)>/g, '$1');
@@ -30,14 +31,16 @@ function listen() {
   const got = dec.done.splice(0), tail = dec.good() ? dec.tail : [];
   if (got.length || dec.version !== seen) {
     seen = dec.version;
+    if (!turn && prev && (got.length || tail.length) && dx.canResume) { dx.resume(); turn = prev; turn.tail = []; if (turn.cs.length) turn.cs[turn.cs.length - 1].sp = true; info = ''; dx.open(true); }   // pokračuje po pauze
     if (!turn && (got.length || tail.length)) { turn = { cs: [], el: line(dx.myCall || 'Ty', 'me'), tail: [] }; dx.open(true); }
     if (turn) { turn.cs.push(...got); mine.push(...got); mine = mine.slice(-60); turn.tail = tail; follow(() => { turn.el.t.textContent = plainText(turn.cs.concat(tail)); }); }
   }
+  if (dec.marks.length && dec.ms - dec.lastMark < 200) dx.keying();
   if (!turn || dec.key) return;
   const T = dec.time.T, F = Math.max(1, dec.time.fF || 1), quiet = dec.ms - dec.lastMark, text = clean(Decoder.text(turn.cs.concat(turn.tail)));
   if (quiet < patience(text, T, F, dx.active, dx.style)) return;
   dec.flush(); turn.cs.push(...dec.done.splice(0)); mine.push(...turn.cs.slice(-40)); seen = dec.version;
-  const raw = Decoder.text(turn.cs).trim(), turnCs = turn.cs, el = turn.el; turn = null; dx.open(false);
+  const raw = Decoder.text(turn.cs).trim(), turnCs = turn.cs, el = turn.el; prev = turn; turn = null; dx.open(false);
   if (!raw) { el.p.remove(); if (!out.children.length) out.append(hint); return; }
   el.t.textContent = plainText(turnCs).trim(); wpm = 1200 / T;
   const before = info; info = ''; const r = dx.receive(raw, wpm);
@@ -50,16 +53,17 @@ let info = '';
 function transmit({ text, wpm: w, call }) {
   const k = keying(text, w, CODE, new RNG((text.length * 7919 + Math.round(w * 100)) >>> 0)), id = [...(call || 'QRZ')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
   const at = ctx.currentTime + 0.06, g = ctx.createGain(); osc = ctx.createOscillator();
-  osc.frequency.value = 540 + id % 170; g.gain.value = 0; osc.connect(g); g.connect(ctx.destination);
+  // tón protistanice je od toho mého dost daleko, aby se její dozvuk nepletl do příjmu
+  const mineF = dec.f || 620, off = 160 + id % 60; osc.frequency.value = mineF < 700 ? mineF + off : mineF - off; g.gain.value = 0; osc.connect(g); g.connect(ctx.destination);
   for (const m of k.marks) { const a = at + m.t0 / 1000, b = at + m.t1 / 1000; g.gain.setValueAtTime(0, a); g.gain.linearRampToValueAtTime(0.5, a + 0.005); g.gain.setValueAtTime(0.5, b - 0.005); g.gain.linearRampToValueAtTime(0, b); }
   osc.start(at); osc.stop(at + k.end / 1000 + 0.05);
   const t0 = now() + 60; dxMarks = k.marks.map(m => ({ t0: t0 + m.t0, t1: t0 + m.t1 }));
-  heard = play = { k, at, t0, n: 0, el: line(call || 'Protistanice', 'dx') }; info = '';
+  heard = play = { k, at, f: osc.frequency.value, t0, n: 0, el: line(call || 'Protistanice', 'dx') }; info = '';
 }
 function reveal() { // text naskakuje spolu se zvukem; měří se hodinami zvuku, ať appka nezačne poslouchat dřív, než dohraje
   const t = (ctx.currentTime - play.at) * 1000; let n = play.n; while (n < play.k.chars.length && play.k.chars[n].t1 < t) n++;
   if (n !== play.n) { play.n = n; follow(() => { play.el.t.textContent = play.k.chars.slice(0, n).map(c => c.c + (c.sp ? ' ' : '')).join(''); }); }
-  if (t > play.k.end + DEAF) { play = null; dec.endSegment(); dec.resetChain(dec.n); seen = dec.version; }
+  if (t > play.k.end + TAIL) { dec.reopen(play.f); play = prev = null; seen = dec.version; }
 }
 
 /* ---------- zvuk ---------- */
@@ -83,7 +87,7 @@ async function start() {
       const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' })); await ctx.audioWorklet.addModule(url); URL.revokeObjectURL(url);
       node = new AudioWorkletNode(ctx, 'tap'); node.port.onmessage = e => feed(e.data); src.connect(node); node.connect(mute);
     } catch { usePlain(); }
-    dec = new Decoder(ctx.sampleRate); clock = [0, performance.now()]; turn = play = heard = null; seen = -1; dxMarks = []; mine = []; info = '';
+    dec = new Ear(ctx.sampleRate); clock = [0, performance.now()]; turn = prev = play = heard = null; seen = -1; dxMarks = []; mine = []; info = '';
     dx = new Station({ myCall: store.get('call'), onTx: transmit, onState: (s, st) => { info = s === 'complete' ? `Spojení hotové: ${st.call}${st.met ? `, ${st.name}, ${st.qth}` : ''}.` : 'Protistanice odešla. Zavolej znovu CQ.'; } });
     const own = ctx; own.onstatechange = () => { if (on && own === ctx && own.state !== 'running' && !document.hidden) own.resume().catch(() => {}); };
     stream.getAudioTracks()[0].onended = () => stop('Mikrofon převzala jiná aplikace. Zapni mě znovu.');
