@@ -4,7 +4,7 @@ import { LABEL, patience } from '../qso.js?v=3';
 import { NEAR } from '../ucho.js?v=4';
 import { vvv, settle, verdict } from '../kalibrace.js?v=4';
 import { RNG } from '../../lib/v12/app.js';
-const VERSION = '5.0', Q = new URL(import.meta.url).search, BUILD = new URLSearchParams(Q).get('b') || 'místní';   // sestavení určuje stránka, moduly se berou stejné
+const VERSION = '5.1', Q = new URL(import.meta.url).search, BUILD = new URLSearchParams(Q).get('b') || 'místní';   // sestavení určuje stránka, moduly se berou stejné
 const [{ Zvuk }, { Zaznam, panel }, { real, closed, answer, Stanice, Ucho }] = await Promise.all(['./zvuk.js', './zaznam.js', './pravidla.js'].map(f => import(f + Q)));
 
 const $ = id => document.getElementById(id), out = $('out'), hint = $('hint'), debug = /[?&]debug=1/.test(globalThis.location?.search || '');
@@ -116,14 +116,14 @@ function feed(x) {
 }
 function change(s, why, old) {
   const b = $('go'), running = !['OFF', 'FAULT'].includes(s); b.textContent = running ? 'Vypnout' : 'Zapnout'; b.classList.toggle('on', running);
-  if (old === 'TX' && s === 'RX') { reveal(1e9); dec.reopen(play.f); scout.reopen(play.f); play = prev = null; seen = dec.version; }
+  const sr = audio.ctx?.sampleRate, fresh = () => { const o = dec, p = scout; if (o) base += o.ms; dec = new Ucho(sr); scout = new Ucho(sr); if (o) { dec.take(o); scout.take({ ...p, cal: 0 }); } mine = []; dxMarks = []; heard = null; };
+  if (old === 'TX' && s === 'RX') { reveal(1e9); if (dec.sr !== sr) fresh(); dec.reopen(play.f); scout.reopen(play.f); play = prev = null; seen = dec.version; }
   if (s === 'RX_RECOVERY' || s === 'FAULT') {                            // čas spojení stojí, rozdělané věci se zopakují
     if (play) { again = { text: play.text, wpm: play.wpm, call: play.call, k: play.k, el: play.el, again: true }; play = heard = null; }
     if (turn?.el) { turn.el.p.remove(); lost = true; dx.open(false); } turn = prev = null; other = [];
     if (s === 'FAULT') { wake?.release().catch(() => {}); wake = null; }
   }
   if (s === 'RX' && /zapnuto|obnoveno/.test(why)) {
-    const sr = audio.ctx.sampleRate, fresh = () => { const o = dec, p = scout; if (o) base += o.ms; dec = new Ucho(sr); scout = new Ucho(sr); if (o) { dec.take(o); scout.take({ ...p, cal: 0 }); } mine = []; dxMarks = []; heard = null; };
     if (!dec || dec.sr !== sr) fresh(); else { dec.clear(); scout.clear(); } seen = dec.version; clock = [dec.ms, performance.now()];
     if (again) { pending = { ...again, at: base + dec.ms }; again = null; info = 'Zvuk obnoven, protistanice opakuje.'; } else if (lost) info = 'Zvuk obnoven, zopakuj relaci.'; else if (why === 'obnoveno') info = 'Zvuk obnoven, klíčuj.';
     lost = false; awake();
@@ -170,7 +170,7 @@ function drawTape() {
 
 /* ---------- diagnostika ---------- */
 const db = v => v > 0 ? Math.round(20 * Math.log10(v)) + ' dB' : 'nula', hz = v => v ? Math.round(v) + ' Hz' : '—';
-const short = () => `${audio.state} ctx ${audio.ctx?.state || '—'} ${audio.ctx ? audio.ctx.currentTime.toFixed(1) : ''} bloků ${audio.blocks} rms ${db(audio.rms)} špička ${db(audio.peak)} nuly ${audio.zeros.toFixed(0)}% dec ${hz(dec?.f)} cal ${hz(dec?.cal)} druhý ${hz(scout?.f)} snr ${(dec?.snr || 0).toFixed(0)} ${dec ? dec.wpm.toFixed(0) : 0} wpm qso ${dx?.state || '—'}${pending ? ' čeká' : ''}${play ? ' hraje' : ''}${turn ? ' relace' : ''}`;
+const short = () => `${audio.state} ctx ${audio.ctx?.state || '—'} ${audio.ctx ? audio.ctx.currentTime.toFixed(1) : ''} bloků ${audio.blocks} rms ${db(audio.rms)} nejvíc ${db(audio.top)} nuly ${audio.zeros.toFixed(0)}% dec ${hz(dec?.f)} cal ${hz(dec?.cal)} druhý ${hz(scout?.f)} tón ${db(dec?.hi || 0)}/${db(dec?.lo || 0)} snr ${(dec?.snr || 0).toFixed(0)} ${dec ? dec.wpm.toFixed(0) : 0} wpm qso ${dx?.state || '—'}${pending ? ' čeká' : ''}${play ? ' hraje' : ''}${turn ? ' relace' : ''}`;
 function detail() {
   const c = audio.ctx, t = audio.track, g = t?.getSettings?.() || {}, ms = v => v == null ? '—' : Math.round(v * 1000) + ' ms', x = audio.tx;
   return [`Virtual QRP ${VERSION} · sestavení ${BUILD} · ${rec.check}`, `zvuk ${audio.state} · pokusy o obnovu ${audio.tries}/3 · ${audio.plain ? 'ScriptProcessor' : 'worklet'}`,
@@ -190,13 +190,13 @@ function step() {
 function status() {
   const s = audio.state, TAP = 'Klepni na obrazovku, ať se zvuk rozběhne.'; if (s === 'OFF') return;
   say(s === 'START' ? audio.tap ? TAP : 'Čekám na povolení mikrofonu…' : s === 'RX_RECOVERY' ? audio.tap ? TAP : `Obnovuji zvuk (${audio.tries}/3)…` : s === 'FAULT' ? 'Zvuk se nepodařilo obnovit. Klepni na Zapnout.'
-    : s === 'TX' ? 'Vysílá protistanice, poslouchej.' : turn?.el ? 'Vysíláš.' : strange ? `Slyším jiný tón, ${Math.round(strange)} Hz. Tvůj? Dej VVV.` : info || (dx.active && dx.style ? 'Jsi na řadě · ' + LABEL[dx.style] : dec.cal ? 'Připraveno, klíčuj.' : 'Zaklíčuj VVV, nebo rovnou CQ.'));
+    : s === 'TX' ? audio.wait ? audio.tap ? TAP : 'Zapínám mikrofon…' : 'Vysílá protistanice, poslouchej.' : turn?.el ? 'Vysíláš.' : strange ? `Slyším jiný tón, ${Math.round(strange)} Hz. Tvůj? Dej VVV.` : info || (dx.active && dx.style ? 'Jsi na řadě · ' + LABEL[dx.style] : dec.cal ? 'Připraveno, klíčuj.' : 'Zaklíčuj VVV, nebo rovnou CQ.'));
   $('num').textContent = !audio.live ? '' : dec.f ? (dec.cal ? 'CAL ' : '') + Math.round(dec.f) + ' Hz · ' + Math.round(dec.wpm) + ' WPM' : 'hledám tón';
 }
 let sec = 0, quarter = 0;
 function frame() {
   requestAnimationFrame(frame); if (document.hidden) return; const n = performance.now();
-  try { step(); drawTape(); status(); if (audio.state !== 'OFF' && n - sec > 1000) { sec = n; rec.sample(short()); } if (show && n - quarter > 250) { quarter = n; show(); } }
+  try { step(); drawTape(); status(); if (audio.state !== 'OFF' && n - sec > 1000) { sec = n; rec.sample(short()); audio.top = 0; } if (show && n - quarter > 250) { quarter = n; show(); } }
   catch (e) {                                                            // chyba programu nesmí appku tiše zmrazit
     log('chyba', `${e.message} ${String(e.stack).split('\n').slice(1, 3).map(x => x.trim().split('/').pop()).join(' < ')}`); turn = null; bugs = bugs.filter(x => n - x < 10000).concat(n); if (bugs.length > 4) stop('Chyba programu. Klepni na Zapnout.');
   }
