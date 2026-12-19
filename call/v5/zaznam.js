@@ -5,7 +5,7 @@ const p2 = (x, n = 2) => String(x).padStart(n, '0'), clockOf = d => `${p2(d.getH
 export class Zaznam {
   constructor(head) {
     let o = null; try { o = JSON.parse(localStorage.getItem(KEY)); } catch {}
-    this.prev = o?.cur?.used ? o.cur : o?.prev || null;                        // poslední relace, ve které běžel zvuk
+    this.prev = o?.cur?.used ? o.cur : o?.prev || null; this.older = o?.cur?.used ? o.prev || null : o?.older || null;   // poslední dva běhy se zapnutým zvukem
     this.cur = { head: { ...head, start: new Date().toISOString(), ua: navigator.userAgent || '' }, events: [], samples: [], used: false }; this.dirty = 0; this.last = ''; this.check = 'ověřuji';
   }
   add(type, text = '') {
@@ -14,9 +14,9 @@ export class Zaznam {
     this.dirty ||= performance.now(); if (/chyba|obnova|stránka/.test(type) || /FAULT|OFF/.test(text)) this.save();
   }
   sample(line) { const s = this.cur.samples; s.push(clockOf(new Date()) + ' ' + line); if (s.length > SAMPLES) s.shift(); this.dirty ||= performance.now(); if (performance.now() - this.dirty > 2000) this.save(); }
-  save() { this.dirty = 0; try { localStorage.setItem(KEY, JSON.stringify({ cur: this.cur, prev: this.prev })); } catch {} }
+  save() { this.dirty = 0; try { localStorage.setItem(KEY, JSON.stringify({ cur: this.cur, prev: this.prev, older: this.older })); } catch {} }
   static print(c, title) { return c ? [`=== ${title} ===`, `Virtual QRP ${c.head.version}, sestavení ${c.head.build}, začátek ${c.head.start}`, c.head.ua, '--- události', ...c.events.map(e => e.join('  ')), '--- stav po vteřinách', ...c.samples].join('\n') : ''; }
-  text(now) { return [Zaznam.print(this.cur, 'TENTO BĚH'), '--- teď', now, '', Zaznam.print(this.prev, 'PŘEDCHOZÍ BĚH')].join('\n').trim() + '\n'; }
+  text(now) { return [Zaznam.print(this.cur, 'TENTO BĚH'), '--- teď', now, '', Zaznam.print(this.prev, 'PŘEDCHOZÍ BĚH'), '', Zaznam.print(this.older, 'JEŠTĚ STARŠÍ BĚH')].join('\n').trim() + '\n'; }
 
   // Běží opravdu nasazené soubory? Otisky se berou z mezipaměti prohlížeče, seznam čerstvě ze serveru.
   async verify(base, build) {
