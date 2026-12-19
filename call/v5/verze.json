@@ -1,10 +1,10 @@
 {
- "version": "5.0",
- "build": "c028e22c",
+ "version": "5.1",
+ "build": "101a6d1c",
  "files": {
-  "app.js": "d67d273c8dc4",
-  "zvuk.js": "c56d1f12b629",
-  "zaznam.js": "6e10fd54a7d3",
+  "app.js": "6f2f8713314d",
+  "zvuk.js": "17c059a9120a",
+  "zaznam.js": "555fb80cd667",
   "pravidla.js": "d639c504e50e",
   "../relace.js?v=3": "2460fd6b187d",
   "../qso.js?v=3": "03f4f5ab8220",
